@@ -18,6 +18,10 @@ final class ChatViewModel {
     var isProcessingFile: Bool = false
     var currentChatId: UUID? = nil
     
+    // Voice input
+    var isListening: Bool = false
+    var voiceInputError: String? = nil
+    
     // Image picker
     var selectedPhotoItem: PhotosPickerItem? = nil
     var selectedImageData: Data? = nil
@@ -803,6 +807,66 @@ final class ChatViewModel {
     
     func removeSelectedDocument() {
         selectedDocument = nil
+    }
+    
+    // MARK: - Voice Input
+    
+    /// Toggle voice input on/off
+    func toggleVoiceInput() {
+        if isListening {
+            stopVoiceInput()
+        } else {
+            startVoiceInput()
+        }
+    }
+    
+    /// Start listening for voice input
+    func startVoiceInput() {
+        voiceInputError = nil
+        
+        // Check permissions first
+        guard speechService.canStartListening else {
+            Task {
+                let authorized = await speechService.requestSpeechPermissions()
+                if !authorized {
+                    voiceInputError = "Please enable microphone and speech recognition in Settings"
+                } else {
+                    startVoiceInput()
+                }
+            }
+            return
+        }
+        
+        do {
+            try speechService.startListening()
+            isListening = true
+        } catch {
+            voiceInputError = error.localizedDescription
+            isListening = false
+        }
+    }
+    
+    /// Stop listening and populate input field
+    func stopVoiceInput() {
+        let transcribedText = speechService.stopListening()
+        isListening = false
+        
+        if !transcribedText.isEmpty {
+            // Append to existing text or set new text
+            if inputText.isEmpty {
+                inputText = transcribedText
+            } else {
+                inputText += " " + transcribedText
+            }
+        }
+    }
+    
+    /// Stop listening and send the message immediately
+    func stopVoiceInputAndSend() {
+        stopVoiceInput()
+        if !inputText.isEmpty {
+            send()
+        }
     }
     
     func clearConversation() {

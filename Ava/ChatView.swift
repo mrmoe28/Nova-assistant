@@ -383,6 +383,19 @@ struct ChatContentView: View {
     
     private var inputArea: some View {
         VStack(spacing: 8) {
+            // Voice input indicator
+            if viewModel.isListening {
+                voiceInputIndicator
+            }
+            
+            // Voice input error
+            if let error = viewModel.voiceInputError {
+                Text(error)
+                    .font(.caption)
+                    .foregroundColor(.red)
+                    .padding(.horizontal)
+            }
+            
             // Attachment previews
             if viewModel.selectedImageData != nil || viewModel.selectedDocument != nil || viewModel.isProcessingFile {
                 attachmentPreview
@@ -425,20 +438,83 @@ struct ChatContentView: View {
                     .onSubmit {
                         viewModel.send()
                     }
+                
+                // Microphone button
+                Button {
+                    viewModel.toggleVoiceInput()
+                } label: {
+                    Image(systemName: viewModel.isListening ? "mic.fill" : "mic")
+                        .font(.title3)
+                        .foregroundColor(viewModel.isListening ? .red : .accentColor)
+                        .symbolEffect(.pulse, isActive: viewModel.isListening)
+                }
+                .disabled(viewModel.isSending)
 
                 if viewModel.isSending {
                     ProgressView()
                 } else {
                     Button {
-                        viewModel.send()
+                        if viewModel.isListening {
+                            viewModel.stopVoiceInputAndSend()
+                        } else {
+                            viewModel.send()
+                        }
                     } label: {
                         Image(systemName: "paperplane.fill")
                             .font(.title3)
                     }
-                    .disabled(!canSend)
+                    .disabled(!canSend && !viewModel.isListening)
                 }
             }
         }
+    }
+    
+    private var voiceInputIndicator: some View {
+        HStack(spacing: 12) {
+            // Animated waveform
+            HStack(spacing: 3) {
+                ForEach(0..<5, id: \.self) { index in
+                    RoundedRectangle(cornerRadius: 2)
+                        .fill(Color.red)
+                        .frame(width: 3, height: CGFloat.random(in: 8...20))
+                        .animation(
+                            .easeInOut(duration: 0.3)
+                            .repeatForever(autoreverses: true)
+                            .delay(Double(index) * 0.1),
+                            value: viewModel.isListening
+                        )
+                }
+            }
+            .frame(height: 24)
+            
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Listening...")
+                    .font(.caption)
+                    .fontWeight(.medium)
+                    .foregroundColor(.red)
+                
+                if !viewModel.speechService.transcribedText.isEmpty {
+                    Text(viewModel.speechService.transcribedText)
+                        .font(.caption2)
+                        .foregroundColor(.secondary)
+                        .lineLimit(2)
+                }
+            }
+            
+            Spacer()
+            
+            Button {
+                viewModel.stopVoiceInput()
+            } label: {
+                Image(systemName: "xmark.circle.fill")
+                    .foregroundColor(.secondary)
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .background(Color.red.opacity(0.1))
+        .cornerRadius(12)
+        .padding(.horizontal)
     }
     
     private var canSend: Bool {

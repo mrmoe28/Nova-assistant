@@ -50,6 +50,10 @@
     <string>Ava uses your location to provide weather, local information, and location-aware responses.</string>
     <key>NSPhotoLibraryUsageDescription</key>
     <string>Ava needs access to your photos to analyze images you select.</string>
+    <key>NSMicrophoneUsageDescription</key>
+    <string>Ava needs access to your microphone to listen to your voice commands and transcribe speech to text.</string>
+    <key>NSSpeechRecognitionUsageDescription</key>
+    <string>Ava uses speech recognition to convert your voice into text for hands-free interaction.</string>
     <key>UIApplicationSceneManifest</key>
     <dict>
         <key>UIApplicationSupportsMultipleScenes</key>

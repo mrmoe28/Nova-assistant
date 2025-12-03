@@ -1,13 +1,27 @@
 import Foundation
 import AVFoundation
+import Speech
 
 @Observable
-final class SpeechService: NSObject, AVSpeechSynthesizerDelegate {
+final class SpeechService: NSObject, AVSpeechSynthesizerDelegate, SFSpeechRecognizerDelegate {
     static let shared = SpeechService()
     
+    // Text-to-Speech
     private let synthesizer = AVSpeechSynthesizer()
     
+    // Speech-to-Text
+    private let speechRecognizer = SFSpeechRecognizer(locale: Locale(identifier: "en-US"))
+    private var recognitionRequest: SFSpeechAudioBufferRecognitionRequest?
+    private var recognitionTask: SFSpeechRecognitionTask?
+    private let audioEngine = AVAudioEngine()
+    
+    // State
     var isSpeaking: Bool = false
+    var isListening: Bool = false
+    var transcribedText: String = ""
+    var speechRecognitionAuthorized: Bool = false
+    var microphoneAuthorized: Bool = false
+    
     var audioEnabled: Bool = false {
         didSet {
             UserDefaults.standard.set(audioEnabled, forKey: "audioEnabled")
@@ -27,6 +41,7 @@ final class SpeechService: NSObject, AVSpeechSynthesizerDelegate {
     private override init() {
         super.init()
         synthesizer.delegate = self
+        speechRecognizer?.delegate = self
         
         // Load saved preferences
         audioEnabled = UserDefaults.standard.bool(forKey: "audioEnabled")
@@ -40,15 +55,28 @@ final class SpeechService: NSObject, AVSpeechSynthesizerDelegate {
             selectedVoiceIdentifier = getDefaultVoice()?.identifier ?? ""
         }
         
-        // Configure audio session for playback
-        configureAudioSession()
+        // Check authorization status
+        checkSpeechRecognitionAuthorization()
+        checkMicrophoneAuthorization()
     }
     
-    private func configureAudioSession() {
+    // MARK: - Audio Session Configuration
+    
+    private func configureAudioSessionForPlayback() {
         do {
             try AVAudioSession.sharedInstance().setCategory(.playback, mode: .default, options: [.duckOthers])
+            try AVAudioSession.sharedInstance().setActive(true)
         } catch {
-            print("Audio session error: \(error)")
+            print("Audio session playback error: \(error)")
+        }
+    }
+    
+    private func configureAudioSessionForRecording() {
+        do {
+            try AVAudioSession.sharedInstance().setCategory(.playAndRecord, mode: .measurement, options: [.defaultToSpeaker, .allowBluetooth])
+            try AVAudioSession.sharedInstance().setActive(true, options: .notifyOthersOnDeactivation)
+        } catch {
+            print("Audio session recording error: \(error)")
         }
     }
     
@@ -206,6 +234,199 @@ final class SpeechService: NSObject, AVSpeechSynthesizerDelegate {
     nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didCancel utterance: AVSpeechUtterance) {
         Task { @MainActor in
             self.isSpeaking = false
+        }
+    }
+    
+    // MARK: - Speech Recognition (Speech-to-Text)
+    
+    /// Check and request speech recognition authorization
+    func checkSpeechRecognitionAuthorization() {
+        SFSpeechRecognizer.requestAuthorization { [weak self] status in
+            Task { @MainActor in
+                self?.speechRecognitionAuthorized = (status == .authorized)
+            }
+        }
+    }
+    
+    /// Check and request microphone authorization
+    func checkMicrophoneAuthorization() {
+        switch AVAudioSession.sharedInstance().recordPermission {
+        case .granted:
+            microphoneAuthorized = true
+        case .denied:
+            microphoneAuthorized = false
+        case .undetermined:
+            AVAudioSession.sharedInstance().requestRecordPermission { [weak self] granted in
+                Task { @MainActor in
+                    self?.microphoneAuthorized = granted
+                }
+            }
+        @unknown default:
+            microphoneAuthorized = false
+        }
+    }
+    
+    /// Request all speech permissions
+    func requestSpeechPermissions() async -> Bool {
+        // Request speech recognition
+        let speechStatus = await withCheckedContinuation { continuation in
+            SFSpeechRecognizer.requestAuthorization { status in
+                continuation.resume(returning: status == .authorized)
+            }
+        }
+        
+        // Request microphone
+        let micStatus = await withCheckedContinuation { continuation in
+            AVAudioSession.sharedInstance().requestRecordPermission { granted in
+                continuation.resume(returning: granted)
+            }
+        }
+        
+        await MainActor.run {
+            self.speechRecognitionAuthorized = speechStatus
+            self.microphoneAuthorized = micStatus
+        }
+        
+        return speechStatus && micStatus
+    }
+    
+    /// Check if speech recognition is available
+    var canStartListening: Bool {
+        return speechRecognitionAuthorized && microphoneAuthorized && (speechRecognizer?.isAvailable ?? false)
+    }
+    
+    /// Start listening for speech input
+    func startListening() throws {
+        // Stop any current recognition task
+        if recognitionTask != nil {
+            recognitionTask?.cancel()
+            recognitionTask = nil
+        }
+        
+        // Stop speaking if currently speaking
+        if isSpeaking {
+            stop()
+        }
+        
+        // Configure audio session for recording
+        configureAudioSessionForRecording()
+        
+        // Create recognition request
+        recognitionRequest = SFSpeechAudioBufferRecognitionRequest()
+        
+        guard let recognitionRequest = recognitionRequest else {
+            throw SpeechError.recognitionRequestFailed
+        }
+        
+        recognitionRequest.shouldReportPartialResults = true
+        recognitionRequest.addsPunctuation = true
+        
+        // Get audio input node
+        let inputNode = audioEngine.inputNode
+        
+        // Create recognition task
+        recognitionTask = speechRecognizer?.recognitionTask(with: recognitionRequest) { [weak self] result, error in
+            guard let self = self else { return }
+            
+            var isFinal = false
+            
+            if let result = result {
+                Task { @MainActor in
+                    self.transcribedText = result.bestTranscription.formattedString
+                }
+                isFinal = result.isFinal
+            }
+            
+            if error != nil || isFinal {
+                Task { @MainActor in
+                    self.stopListeningInternal()
+                }
+            }
+        }
+        
+        // Configure audio tap
+        let recordingFormat = inputNode.outputFormat(forBus: 0)
+        inputNode.installTap(onBus: 0, bufferSize: 1024, format: recordingFormat) { [weak self] buffer, _ in
+            self?.recognitionRequest?.append(buffer)
+        }
+        
+        // Start audio engine
+        audioEngine.prepare()
+        try audioEngine.start()
+        
+        isListening = true
+        transcribedText = ""
+    }
+    
+    /// Stop listening and return the transcribed text
+    func stopListening() -> String {
+        let finalText = transcribedText
+        stopListeningInternal()
+        return finalText
+    }
+    
+    /// Internal method to stop listening
+    private func stopListeningInternal() {
+        // Stop audio engine
+        if audioEngine.isRunning {
+            audioEngine.stop()
+            audioEngine.inputNode.removeTap(onBus: 0)
+        }
+        
+        // End recognition request
+        recognitionRequest?.endAudio()
+        recognitionRequest = nil
+        
+        // Cancel recognition task
+        recognitionTask?.cancel()
+        recognitionTask = nil
+        
+        isListening = false
+        
+        // Reset audio session for playback
+        configureAudioSessionForPlayback()
+    }
+    
+    /// Toggle listening state
+    func toggleListening() throws -> Bool {
+        if isListening {
+            _ = stopListening()
+            return false
+        } else {
+            try startListening()
+            return true
+        }
+    }
+    
+    // MARK: - SFSpeechRecognizerDelegate
+    
+    nonisolated func speechRecognizer(_ speechRecognizer: SFSpeechRecognizer, availabilityDidChange available: Bool) {
+        Task { @MainActor in
+            if !available {
+                self.stopListeningInternal()
+            }
+        }
+    }
+}
+
+// MARK: - Speech Errors
+
+enum SpeechError: LocalizedError {
+    case recognitionRequestFailed
+    case audioEngineStartFailed
+    case notAuthorized
+    case recognizerUnavailable
+    
+    var errorDescription: String? {
+        switch self {
+        case .recognitionRequestFailed:
+            return "Failed to create speech recognition request"
+        case .audioEngineStartFailed:
+            return "Failed to start audio engine"
+        case .notAuthorized:
+            return "Speech recognition or microphone not authorized"
+        case .recognizerUnavailable:
+            return "Speech recognizer is not available"
         }
     }
 }

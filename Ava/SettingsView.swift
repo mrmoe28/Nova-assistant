@@ -52,6 +52,7 @@ struct SettingsView: View {
                 modelSection
                 guardianSection
                 voiceSection
+                voiceInputSection
                 gmailSection
                 apiKeySection
             }
@@ -276,6 +277,95 @@ struct SettingsView: View {
             return "Fast"
         } else {
             return "Normal"
+        }
+    }
+    
+    private var voiceInputSection: some View {
+        Section {
+            // Microphone permission status
+            HStack {
+                Image(systemName: speechService.microphoneAuthorized ? "mic.fill" : "mic.slash.fill")
+                    .foregroundColor(speechService.microphoneAuthorized ? .green : .red)
+                VStack(alignment: .leading) {
+                    Text("Microphone")
+                        .font(.body)
+                    Text(speechService.microphoneAuthorized ? "Authorized" : "Not Authorized")
+                        .font(.caption)
+                        .foregroundColor(.secondary)
+                }
+                Spacer()
+                if !speechService.microphoneAuthorized {
+                    Button("Enable") {
+                        openSettings()
+                    }
+                    .font(.caption)
+                }
+            }
+            
+            // Speech recognition permission status
+            HStack {
+                Image(systemName: speechService.speechRecognitionAuthorized ? "waveform" : "waveform.slash")
+                    .foregroundColor(speechService.speechRecognitionAuthorized ? .green : .red)
+                VStack(alignment: .leading) {
+                    Text("Speech Recognition")
+                        .font(.body)
+                    Text(speechService.speechRecognitionAuthorized ? "Authorized" : "Not Authorized")
+                        .font(.caption)
+                        .foregroundColor(.secondary)
+                }
+                Spacer()
+                if !speechService.speechRecognitionAuthorized {
+                    Button("Enable") {
+                        openSettings()
+                    }
+                    .font(.caption)
+                }
+            }
+            
+            // Test voice input
+            if speechService.canStartListening {
+                Button {
+                    testVoiceInput()
+                } label: {
+                    HStack {
+                        Image(systemName: speechService.isListening ? "stop.circle.fill" : "mic.circle.fill")
+                            .foregroundColor(speechService.isListening ? .red : .accentColor)
+                        Text(speechService.isListening ? "Stop Listening" : "Test Voice Input")
+                    }
+                }
+                
+                if !speechService.transcribedText.isEmpty && !speechService.isListening {
+                    HStack {
+                        Text("Heard:")
+                            .font(.caption)
+                            .foregroundColor(.secondary)
+                        Text(speechService.transcribedText)
+                            .font(.caption)
+                            .foregroundColor(.primary)
+                    }
+                }
+            }
+        } header: {
+            HStack {
+                Image(systemName: "mic.fill")
+                Text("Voice Input (Speech-to-Text)")
+            }
+        } footer: {
+            Text("Tap the microphone button in the chat to speak your message instead of typing.")
+        }
+    }
+    
+    private func testVoiceInput() {
+        if speechService.isListening {
+            _ = speechService.stopListening()
+        } else {
+            try? speechService.startListening()
+        }
+    }
+    
+    private func openSettings() {
+        if let url = URL(string: UIApplication.openSettingsURLString) {
+            UIApplication.shared.open(url)
         }
     }
     
