@@ -57,10 +57,10 @@ final class ChatViewModel {
         locationManager.requestPermission()
         
         Task {
-            await calendarService.requestAccess()
-            await contactsService.requestAccess()
-            await remindersService.requestAccess()
-            await notificationService.requestAccess()
+            _ = await calendarService.requestAccess()
+            _ = await contactsService.requestAccess()
+            _ = await remindersService.requestAccess()
+            _ = await notificationService.requestAccess()
         }
     }
     

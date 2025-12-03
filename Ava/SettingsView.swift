@@ -441,7 +441,7 @@ struct SettingsView: View {
                 Button {
                     isSigningIn = true
                     Task {
-                        await gmailService.signIn()
+                        _ = await gmailService.signIn()
                         isSigningIn = false
                     }
                 } label: {

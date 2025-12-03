@@ -73,7 +73,7 @@ final class SpeechService: NSObject, AVSpeechSynthesizerDelegate, SFSpeechRecogn
     
     private func configureAudioSessionForRecording() {
         do {
-            try AVAudioSession.sharedInstance().setCategory(.playAndRecord, mode: .measurement, options: [.defaultToSpeaker, .allowBluetooth])
+            try AVAudioSession.sharedInstance().setCategory(.playAndRecord, mode: .measurement, options: [.defaultToSpeaker, .allowBluetoothA2DP])
             try AVAudioSession.sharedInstance().setActive(true, options: .notifyOthersOnDeactivation)
         } catch {
             print("Audio session recording error: \(error)")
@@ -250,19 +250,37 @@ final class SpeechService: NSObject, AVSpeechSynthesizerDelegate, SFSpeechRecogn
     
     /// Check and request microphone authorization
     func checkMicrophoneAuthorization() {
-        switch AVAudioSession.sharedInstance().recordPermission {
-        case .granted:
-            microphoneAuthorized = true
-        case .denied:
-            microphoneAuthorized = false
-        case .undetermined:
-            AVAudioSession.sharedInstance().requestRecordPermission { [weak self] granted in
-                Task { @MainActor in
-                    self?.microphoneAuthorized = granted
+        if #available(iOS 17.0, *) {
+            switch AVAudioApplication.shared.recordPermission {
+            case .granted:
+                microphoneAuthorized = true
+            case .denied:
+                microphoneAuthorized = false
+            case .undetermined:
+                Task {
+                    let granted = await AVAudioApplication.requestRecordPermission()
+                    await MainActor.run {
+                        self.microphoneAuthorized = granted
+                    }
                 }
+            @unknown default:
+                microphoneAuthorized = false
             }
-        @unknown default:
-            microphoneAuthorized = false
+        } else {
+            switch AVAudioSession.sharedInstance().recordPermission {
+            case .granted:
+                microphoneAuthorized = true
+            case .denied:
+                microphoneAuthorized = false
+            case .undetermined:
+                AVAudioSession.sharedInstance().requestRecordPermission { [weak self] granted in
+                    Task { @MainActor in
+                        self?.microphoneAuthorized = granted
+                    }
+                }
+            @unknown default:
+                microphoneAuthorized = false
+            }
         }
     }
     
@@ -275,10 +293,15 @@ final class SpeechService: NSObject, AVSpeechSynthesizerDelegate, SFSpeechRecogn
             }
         }
         
-        // Request microphone
-        let micStatus = await withCheckedContinuation { continuation in
-            AVAudioSession.sharedInstance().requestRecordPermission { granted in
-                continuation.resume(returning: granted)
+        // Request microphone (iOS 17+ uses new API)
+        let micStatus: Bool
+        if #available(iOS 17.0, *) {
+            micStatus = await AVAudioApplication.requestRecordPermission()
+        } else {
+            micStatus = await withCheckedContinuation { continuation in
+                AVAudioSession.sharedInstance().requestRecordPermission { granted in
+                    continuation.resume(returning: granted)
+                }
             }
         }
         
