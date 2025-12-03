@@ -61,6 +61,11 @@ final class ChatViewModel {
             _ = await contactsService.requestAccess()
             _ = await remindersService.requestAccess()
             _ = await notificationService.requestAccess()
+            
+            // Start proactive notifications monitoring
+            if ProactiveNotificationService.shared.isEnabled {
+                ProactiveNotificationService.shared.startMonitoring()
+            }
         }
     }
     

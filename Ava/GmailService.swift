@@ -513,11 +513,21 @@ final class GmailService: NSObject {
 
 extension GmailService: ASWebAuthenticationPresentationContextProviding {
     nonisolated func presentationAnchor(for session: ASWebAuthenticationSession) -> ASPresentationAnchor {
-        MainActor.assumeIsolated {
+        // Safely access main actor isolated properties from nonisolated context
+        if Thread.isMainThread {
+            // We're on main thread, safe to access directly
             let scenes = UIApplication.shared.connectedScenes
             let windowScene = scenes.first as? UIWindowScene
             let window = windowScene?.windows.first { $0.isKeyWindow }
             return window ?? ASPresentationAnchor()
+        } else {
+            // Dispatch to main thread synchronously
+            return DispatchQueue.main.sync {
+                let scenes = UIApplication.shared.connectedScenes
+                let windowScene = scenes.first as? UIWindowScene
+                let window = windowScene?.windows.first { $0.isKeyWindow }
+                return window ?? ASPresentationAnchor()
+            }
         }
     }
 }

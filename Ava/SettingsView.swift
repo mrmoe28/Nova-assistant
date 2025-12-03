@@ -42,6 +42,7 @@ struct SettingsView: View {
     @Bindable var speechService = SpeechService.shared
     @State private var gmailService = GmailService.shared
     @State private var insightsService = InsightsService.shared
+    @State private var proactiveService = ProactiveNotificationService.shared
     @State private var isSigningIn = false
     
     var body: some View {
@@ -51,6 +52,7 @@ struct SettingsView: View {
                 serverSection
                 modelSection
                 guardianSection
+                proactiveSection
                 voiceSection
                 voiceInputSection
                 gmailSection
@@ -405,6 +407,87 @@ struct SettingsView: View {
         } footer: {
             Text("When enabled, Ava silently observes conversations for risks, red flags, and opportunities. Ask 'what do you think?' to get her honest feedback.")
         }
+    }
+    
+    private var proactiveSection: some View {
+        Section {
+            Toggle("Proactive Notifications", isOn: $proactiveService.isEnabled)
+            
+            if proactiveService.isEnabled {
+                // Meeting reminders
+                HStack {
+                    Text("Remind me before events")
+                    Spacer()
+                    Picker("", selection: $proactiveService.meetingReminderMinutes) {
+                        Text("15 min").tag(15)
+                        Text("30 min").tag(30)
+                        Text("1 hour").tag(60)
+                        Text("2 hours").tag(120)
+                    }
+                    .pickerStyle(.menu)
+                }
+                
+                // Travel alerts
+                Toggle("Travel Time Alerts", isOn: $proactiveService.travelAlertEnabled)
+                
+                if proactiveService.travelAlertEnabled {
+                    HStack {
+                        Text("Buffer time")
+                        Spacer()
+                        Picker("", selection: $proactiveService.bufferMinutes) {
+                            Text("5 min").tag(5)
+                            Text("10 min").tag(10)
+                            Text("15 min").tag(15)
+                            Text("20 min").tag(20)
+                        }
+                        .pickerStyle(.menu)
+                    }
+                }
+                
+                // Status
+                if let lastRefresh = proactiveService.lastRefresh {
+                    HStack {
+                        Text("Scheduled notifications")
+                        Spacer()
+                        Text("\(proactiveService.scheduledNotifications.count)")
+                            .foregroundColor(.secondary)
+                    }
+                    
+                    HStack {
+                        Text("Last refresh")
+                        Spacer()
+                        Text(formatRefreshTime(lastRefresh))
+                            .font(.caption)
+                            .foregroundColor(.secondary)
+                    }
+                }
+                
+                // Manual refresh
+                Button {
+                    Task {
+                        await proactiveService.refreshEventNotifications()
+                    }
+                } label: {
+                    HStack {
+                        Image(systemName: "arrow.clockwise")
+                        Text("Refresh Now")
+                    }
+                }
+            }
+        } header: {
+            HStack {
+                Image(systemName: "bell.badge.fill")
+                Text("Proactive Notifications")
+            }
+        } footer: {
+            Text("Get smart reminders about upcoming meetings and when to leave based on traffic and travel time.")
+        }
+    }
+    
+    private func formatRefreshTime(_ date: Date) -> String {
+        let formatter = RelativeDateTimeFormatter()
+        formatter.unitsStyle = .abbreviated
+        return formatter.localizedString(for: date, relativeTo: Date())
     }
     
     private var gmailSection: some View {
